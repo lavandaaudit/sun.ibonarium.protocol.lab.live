@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="UTF-8">
+<title>ibonarium.stability.human.lab.live</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>
+*{margin:0;padding:0;box-sizing:border-box;}
+html, body {
+  width:100%;
+  height:100%;
+  background:#000;
+  color:#cfefff;
+  font-family:Inter, monospace;
+  overflow:hidden;
+  display:flex;
+  justify-content:center;
+  align-items:center;
+}
+#list {
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  gap:10px;
+}
+.indicator {
+  font-size:16px;
+  padding:4px 8px;
+  background:none;
+  text-align:center;
+  transition: color 0.5s ease;
+}
+.green { color:#00ff88; }
+.yellow { color:#fff3a0; animation:pulse 2s infinite; }
+.red { color:#ffb3b8; animation:pulse 1s infinite; }
+@keyframes pulse{0%{opacity:.6}50%{opacity:1}100%{opacity:.6}}
+#stars { position:fixed; top:0; left:0; width:100%; height:100%; z-index:-1; background:#000; }
+canvas { display:block; }
+</style>
+</head>
+<body>
+
+<canvas id="stars"></canvas>
+<div id="list"></div>
+
+<script>
+// ================== STARS ==================
+const canvas = document.getElementById('stars');
+const ctx = canvas.getContext('2d');
+let w = canvas.width = window.innerWidth;
+let h = canvas.height = window.innerHeight;
+window.addEventListener('resize', ()=>{ w=canvas.width=window.innerWidth; h=canvas.height=window.innerHeight; });
+
+const numStars = 300;
+const stars = [];
+for(let i=0;i<numStars;i++){
+  stars.push({x:Math.random()*w - w/2, y:Math.random()*h - h/2, z:Math.random()*w, color:`hsl(${Math.random()*360},80%,80%)`});
+}
+function drawStars(){
+  ctx.fillStyle='black';
+  ctx.fillRect(0,0,w,h);
+  for(let i=0;i<numStars;i++){
+    let s=stars[i];
+    s.z-=2;
+    if(s.z<=0){
+      s.z=w;
+      s.x=Math.random()*w - w/2;
+      s.y=Math.random()*h - h/2;
+      s.color=`hsl(${Math.random()*360},80%,80%)`;
+    }
+    let sx=(s.x/s.z)*w+w/2;
+    let sy=(s.y/s.z)*h+h/2;
+    let r=(1-s.z/w)*3;
+    ctx.beginPath();
+    ctx.fillStyle=s.color;
+    ctx.arc(sx,sy,r,0,Math.PI*2);
+    ctx.fill();
+  }
+  requestAnimationFrame(drawStars);
+}
+drawStars();
+
+// ================== INDICATORS ==================
+const listEl=document.getElementById("list");
+const indicators={};
+function level(v){ if(v<0.4) return 'green'; if(v<0.7) return 'yellow'; return 'red'; }
+function addOrUpdate(name,val,normVal=0.5){
+  if(indicators[name]){
+    indicators[name].textContent=`${name}: ${val}`;
+    indicators[name].className=`indicator ${level(normVal)}`;
+  } else {
+    const d=document.createElement("div");
+    d.className=`indicator ${level(normVal)}`;
+    d.textContent=`${name}: ${val}`;
+    listEl.appendChild(d);
+    indicators[name]=d;
+  }
+}
+
+// ================== FETCH JSON ==================
+async function fetchJSON(url){
+  try{
+    const res=await fetch("https://api.allorigins.win/get?url="+encodeURIComponent(url));
+    const data=await res.json();
+    return JSON.parse(data.contents);
+  }catch(e){
+    console.error("Fetch Error:",url,e);
+    return null;
+  }
+}
+
+// ================== FETCH DATA ==================
+async function fetchData(){
+  try{
+    // --- COSMOS ---
+    const plasma=await fetchJSON("https://services.swpc.noaa.gov/products/solar-wind/plasma-6-hour.json");
+    const mag=await fetchJSON("https://services.swpc.noaa.gov/products/solar-wind/mag-6-hour.json");
+    const kp=await fetchJSON("https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json");
+
+    if(plasma && plasma.length>0){
+      const last=plasma.at(-1);
+      addOrUpdate("Solar Wind Speed (km/s)", last[1], Math.min(1,last[1]/1000));
+      addOrUpdate("Solar Wind Density (/cc)", last[2], Math.min(1,last[2]/50));
+      addOrUpdate("Solar Wind Temp (K)", last[3], Math.min(1,last[3]/200000));
+
+      const pressure=parseFloat(last[6]);
+      if(!isNaN(pressure)){
+        addOrUpdate("Solar Wind Pressure (nPa)", pressure, Math.min(1,pressure/10));
+      }
+    }
+
+    if(mag && mag.length>0){
+      const last=mag.at(-1);
+      addOrUpdate("IMF Bz (nT)", last[4], Math.min(1,Math.abs(last[4])/20));
+
+      const bt=parseFloat(last[1]);
+      const by=parseFloat(last[3]);
+      if(!isNaN(bt)) addOrUpdate("IMF Bt (nT)", bt, Math.min(1,bt/30));
+      if(!isNaN(by)) addOrUpdate("IMF By (nT)", by, Math.min(1,Math.abs(by)/20));
+    }
+
+    if(kp && kp.length>0){
+      const last=kp.at(-1)[1];
+      addOrUpdate("Kp Index", last, Math.min(1,last/9));
+    }
+
+    // --- PLANET ---
+    const eq=await fetchJSON("https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_hour.geojson");
+    if(eq && eq.features){
+      addOrUpdate("EQ Count (hour)", eq.features.length, Math.min(1,eq.features.length/10));
+      addOrUpdate("Max EQ Magnitude", Math.max(...eq.features.map(e=>e.properties.mag||0))/10);
+      addOrUpdate("Min EQ Magnitude", Math.min(...eq.features.map(e=>e.properties.mag||0))/10);
+      const lastEQ=eq.features.at(-1);
+      addOrUpdate("Recent EQ Latitude", lastEQ?.geometry.coordinates[1]||"N/A",0.5);
+      addOrUpdate("Recent EQ Longitude", lastEQ?.geometry.coordinates[0]||"N/A",0.5);
+    }
+
+    // --- SOLAR CYCLE ---
+    const solarCycle=await fetchJSON("https://services.swpc.noaa.gov/json/solar-cycle/observed-solar-cycle-index.json");
+    const obsIndex=solarCycle?.observed_solar_cycle_index;
+    if(obsIndex && obsIndex.length>0){
+      const sn=obsIndex.at(-1).sunspot_number||0;
+      addOrUpdate("Sunspot Number", sn, Math.min(1,sn/200));
+    } else {
+      addOrUpdate("Sunspot Number","N/A",0.5);
+    }
+
+    // --- SOLAR FLARES ---
+    const flares=await fetchJSON("https://services.swpc.noaa.gov/json/goes/primary/xray-flares.json");
+    if(flares && flares.length>0){
+      const lf=flares.at(-1);
+      const fc=lf?.class_type||"N/A";
+      const norm=fc==="X"?1:fc==="M"?0.7:fc==="C"?0.4:0.5;
+      addOrUpdate("Last Solar Flare",fc,norm);
+    } else {
+      addOrUpdate("Last Solar Flare","N/A",0.5);
+    }
+
+    // --- PROTONS ---
+    const protons=await fetchJSON("https://services.swpc.noaa.gov/json/goes/primary/integral-protons.json");
+    if(protons && protons.length){
+      const flux=parseFloat(protons.at(-1).flux);
+      if(!isNaN(flux)){
+        addOrUpdate("Proton Flux >10 MeV", flux, Math.min(1,flux/1000));
+      }
+    }
+
+    // --- ELECTRONS ---
+    const electrons=await fetchJSON("https://services.swpc.noaa.gov/json/goes/primary/integral-electrons.json");
+    if(electrons && electrons.length){
+      const flux=parseFloat(electrons.at(-1).flux);
+      if(!isNaN(flux)){
+        addOrUpdate("Electron Flux >2 MeV", flux, Math.min(1,flux/10000));
+      }
+    }
+
+    // --- Dst ---
+    const dst=await fetchJSON("https://services.swpc.noaa.gov/json/kyoto-dst.json");
+    if(dst && dst.length){
+      const v=parseFloat(dst.at(-1).dst);
+      if(!isNaN(v)){
+        addOrUpdate("Dst Index (nT)", v, Math.min(1,Math.abs(v)/200));
+      }
+    }
+
+    // --- AE ---
+    const ae=await fetchJSON("https://services.swpc.noaa.gov/json/ae-index.json");
+    if(ae && ae.length){
+      const v=parseFloat(ae.at(-1).ae);
+      if(!isNaN(v)){
+        addOrUpdate("AE Index", v, Math.min(1,v/2000));
+      }
+    }
+
+    // --- GEOMAG STORM ---
+    const alerts=await fetchJSON("https://services.swpc.noaa.gov/json/alerts.json");
+    if(alerts && alerts.length){
+      const storm=alerts.find(a=>a.product_id?.startsWith("G"));
+      if(storm){
+        const lvl=storm.product_id;
+        const n=lvl==="G5"?1:lvl==="G4"?0.9:lvl==="G3"?0.7:lvl==="G2"?0.5:0.3;
+        addOrUpdate("Geomagnetic Storm Level", lvl, n);
+      }
+    }
+
+  }catch(e){
+    console.error("Data Error",e);
+  }
+}
+
+// --- INIT ---
+fetchData();
+setInterval(fetchData,60000);
+</script>
+
+</body>
+</html>
